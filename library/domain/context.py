@@ -7,9 +7,11 @@ The context knows nothing about the database: it only *records* the changes,
 writing them out is the job of the application layer. That is what makes the
 whole state machine testable without a database.
 
-DESIGN PATTERN 2/3 - STATE: this is the context of the state classes.
-The pattern itself is described in library/domain/states.py and in
-PATTERNS.md, section 2.
+DESIGN PATTERN 2/3 - STATE: the pattern's context is the Item itself (it holds
+its own state object, see library/domain/models.py). This class only carries
+the parameters of one action (rules, date, loan) to the item's state object.
+The pattern is described in library/domain/states.py and in PATTERNS.md,
+section 2.
 """
 
 from __future__ import annotations
@@ -71,10 +73,6 @@ class CirculationContext:
         return self.active_loan
 
     # --- changes triggered by the state classes ---
-
-    def transition_to(self, state_code: CirculationState) -> None:
-        """State transition. Only a state class may call this."""
-        self.item.state_code = state_code
 
     def open_loan(self, member: Member) -> Loan:
         """Open a new loan with the due date given by the rules."""

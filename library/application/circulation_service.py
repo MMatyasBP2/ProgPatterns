@@ -11,14 +11,14 @@ from datetime import date
 from typing import Callable, List, Optional
 
 from ..domain.context import CirculationContext
-from ..domain.models import Member
+from ..domain.models import Item, Member
 from ..domain.policies import policy_for
-from ..domain.states import ItemState, state_for
 from ..persistence.repository import LibraryRepository
 from .events import CirculationEvent, CirculationEventPublisher
 
-#: One action: receives the current state and the context.
-Operation = Callable[[ItemState, CirculationContext], None]
+#: One action: receives the item and the context. The item delegates it to
+#: its own current state object.
+Operation = Callable[[Item, CirculationContext], None]
 
 
 class CirculationService:
@@ -47,7 +47,7 @@ class CirculationService:
             item_id=item_id,
             today=today,
             member_id=member_id,
-            operation=lambda state, ctx: state.reserve(ctx, ctx.actor),
+            operation=lambda item, ctx: item.reserve(ctx, ctx.actor),
         )
 
     def cancel_reservation(self, item_id: int, today: date) -> CirculationEvent:
@@ -55,7 +55,7 @@ class CirculationService:
             action="cancel_reservation",
             item_id=item_id,
             today=today,
-            operation=lambda state, ctx: state.cancel_reservation(ctx),
+            operation=lambda item, ctx: item.cancel_reservation(ctx),
         )
 
     def borrow(self, item_id: int, member_id: int, today: date) -> CirculationEvent:
@@ -64,7 +64,7 @@ class CirculationService:
             item_id=item_id,
             today=today,
             member_id=member_id,
-            operation=lambda state, ctx: state.borrow(ctx, ctx.actor),
+            operation=lambda item, ctx: item.borrow(ctx, ctx.actor),
         )
 
     def extend(self, item_id: int, today: date) -> CirculationEvent:
@@ -72,7 +72,7 @@ class CirculationService:
             action="extend",
             item_id=item_id,
             today=today,
-            operation=lambda state, ctx: state.extend(ctx),
+            operation=lambda item, ctx: item.extend(ctx),
         )
 
     def return_item(self, item_id: int, today: date) -> CirculationEvent:
@@ -80,7 +80,7 @@ class CirculationService:
             action="return",
             item_id=item_id,
             today=today,
-            operation=lambda state, ctx: state.return_item(ctx),
+            operation=lambda item, ctx: item.return_item(ctx),
         )
 
     def report_lost(self, item_id: int, today: date) -> CirculationEvent:
@@ -88,7 +88,7 @@ class CirculationService:
             action="report_lost",
             item_id=item_id,
             today=today,
-            operation=lambda state, ctx: state.report_lost(ctx),
+            operation=lambda item, ctx: item.report_lost(ctx),
         )
 
     def check_overdue(self, today: date) -> List[CirculationEvent]:
@@ -104,7 +104,7 @@ class CirculationService:
                     action="mark_overdue",
                     item_id=item_id,
                     today=today,
-                    operation=lambda state, ctx: state.mark_overdue(ctx),
+                    operation=lambda item, ctx: item.mark_overdue(ctx),
                 )
             )
         return events
@@ -140,8 +140,8 @@ class CirculationService:
         )
 
         try:
-            # The item's current state makes the decision.
-            operation(state_for(item.state_code), ctx)
+            # The item delegates to its own state object, which decides.
+            operation(item, ctx)
 
             self._persist(ctx)
 

@@ -21,7 +21,7 @@ from ..application.events import (
 from ..domain.enums import CirculationState, MediaType
 from ..domain.errors import LibraryError
 from ..domain.policies import all_policies
-from ..domain.states import all_states
+from ..domain.states import state_classes
 from ..persistence import database
 from ..persistence.repository import LibraryRepository
 
@@ -209,9 +209,9 @@ def cmd_states(args, wiring, repository) -> None:
     print("STATES AND THE ACTIONS ALLOWED IN THEM")
     print("-" * 72)
     print(f"{'STATE':<14} ALLOWED ACTIONS")
-    for state_code, state in all_states().items():
+    for state_code, state_class in state_classes().items():
         labels = ", ".join(
-            ACTION_VERBS.get(action, action) for action in state.allowed_actions
+            ACTION_VERBS.get(action, action) for action in state_class.allowed_actions()
         )
         print(f"{state_code.label:<14} {labels or '(none - terminal state)'}")
     print("\nAny action not listed above is not allowed in that state.")

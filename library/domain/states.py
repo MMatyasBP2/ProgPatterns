@@ -9,6 +9,11 @@ a different set of actions with different side effects:
     overdue   : can be returned (with a fee) or reported lost - not extended
     lost      : terminal state, no action is defined
 
+Every item (book, DVD, magazine) owns its *own* state object, and that state
+object holds a reference back to the item it belongs to (`self.item`). The item
+delegates every action to its current state object; a transition replaces the
+item's state object with a new one bound to the same item.
+
 The `ItemState` base class rejects every action by default, and the concrete
 states override only what they allow. As a result, anything not explicitly
 permitted is automatically forbidden.
@@ -18,14 +23,14 @@ from __future__ import annotations
 
 from abc import ABC
 from datetime import timedelta
-from typing import TYPE_CHECKING, Dict, NoReturn
+from typing import TYPE_CHECKING, ClassVar, Dict, List, NoReturn, Type
 
 from .enums import CirculationState
 from .errors import IllegalTransitionError, PolicyViolationError
-from .models import Member
 
 if TYPE_CHECKING:  # type checking only, to avoid a circular import
     from .context import CirculationContext
+    from .models import Item, Member
 
 
 # =============================================================================
@@ -33,8 +38,12 @@ if TYPE_CHECKING:  # type checking only, to avoid a circular import
 #
 # Where:    ItemState (abstract, rejects everything) + AvailableState /
 #           ReservedState / BorrowedState / OverdueState / LostState.
-#           Context: library/domain/context.py (CirculationContext).
-#           Selected by state_for().
+#           Context: Item (library/domain/models.py) - every item holds its
+#           own state object in `Item._state`, and every state object holds
+#           a back-reference to its item in `ItemState.item`.
+#           Item.borrow() / return_item() / ... delegate to that object.
+#           A transition (ItemState._transition_to) gives the item a NEW
+#           state object bound to the same item.
 # Why:      five states x seven actions = 35 cases, and the set of permitted
 #           actions differs per state. Here the permitted actions *are* the
 #           methods overridden in the class, so CirculationService contains
@@ -50,16 +59,35 @@ if TYPE_CHECKING:  # type checking only, to avoid a circular import
 # =============================================================================
 
 
-class ItemState(ABC):
-    """What may be done to an item while it is in this state.
+ACTIONS = (
+    "reserve",
+    "cancel_reservation",
+    "borrow",
+    "extend",
+    "return_item",
+    "report_lost",
+    "mark_overdue",
+)
 
-    The default answer to every action is rejection. State objects hold no
-    instance state, so a single instance of each can be reused - see the
-    `_STATES` registry at the bottom of this module.
+
+class ItemState(ABC):
+    """What may be done to *this particular item* while it is in this state.
+
+    Every instance belongs to exactly one item: it is created for that item
+    and keeps a reference to it (`self.item`). The default answer to every
+    action is rejection.
     """
 
     #: Which stored state code this class belongs to.
-    code: CirculationState
+    code: ClassVar[CirculationState]
+
+    def __init__(self, item: "Item") -> None:
+        self._item = item
+
+    @property
+    def item(self) -> "Item":
+        """The item this state object belongs to."""
+        return self._item
 
     # --- default, rejecting implementations of every action ---
 
@@ -86,33 +114,32 @@ class ItemState(ABC):
 
     # --- helpers ---
 
+    def _transition_to(self, state_class: Type["ItemState"]) -> None:
+        """Move the item into a new state.
+
+        Creates a new state object for the *same* item and hands it over to
+        the item, which from then on delegates to the new object.
+        """
+        self._item.change_state(state_class(self._item))
+
     def _reject(self, action: str) -> NoReturn:
         raise IllegalTransitionError(
-            f"Action '{action}' is not allowed while the item is "
-            f"'{self.code.label}'."
+            f"Action '{action}' is not allowed while item #{self._item.id} "
+            f"is '{self.code.label}'."
         )
 
-    @property
-    def allowed_actions(self) -> list:
+    @classmethod
+    def allowed_actions(cls) -> List[str]:
         """Which actions are permitted in this state.
 
         Checks whether the method is present in the class's own dictionary,
         i.e. whether it is something other than the rejecting default. Listed
         by the `states` command.
         """
-        actions = [
-            "reserve",
-            "cancel_reservation",
-            "borrow",
-            "extend",
-            "return_item",
-            "report_lost",
-            "mark_overdue",
-        ]
-        return [a for a in actions if a in type(self).__dict__]
+        return [a for a in ACTIONS if a in cls.__dict__]
 
     def __repr__(self) -> str:  # pragma: no cover - display only
-        return f"{type(self).__name__}()"
+        return f"{type(self).__name__}(item=#{self._item.id})"
 
 
 class AvailableState(ItemState):
@@ -122,18 +149,18 @@ class AvailableState(ItemState):
 
     def reserve(self, ctx: "CirculationContext", member: Member) -> None:
         ctx.require_lendable()
-        ctx.item.reserved_for = member.id
-        ctx.transition_to(CirculationState.RESERVED)
+        self.item.reserved_for = member.id
+        self._transition_to(ReservedState)
 
     def borrow(self, ctx: "CirculationContext", member: Member) -> None:
         ctx.require_lendable()
         ctx.open_loan(member)
-        ctx.transition_to(CirculationState.BORROWED)
+        self._transition_to(BorrowedState)
 
     def report_lost(self, ctx: "CirculationContext") -> None:
         # Stock loss: a copy can disappear from the shelf too, and then there
         # is no loan to close.
-        ctx.transition_to(CirculationState.LOST)
+        self._transition_to(LostState)
 
 
 class ReservedState(ItemState):
@@ -142,18 +169,18 @@ class ReservedState(ItemState):
     code = CirculationState.RESERVED
 
     def borrow(self, ctx: "CirculationContext", member: Member) -> None:
-        if ctx.item.reserved_for != member.id:
+        if self.item.reserved_for != member.id:
             raise PolicyViolationError(
-                f"Item #{ctx.item.id} is reserved for member "
-                f"#{ctx.item.reserved_for}."
+                f"Item #{self.item.id} is reserved for member "
+                f"#{self.item.reserved_for}."
             )
-        ctx.item.reserved_for = None
+        self.item.reserved_for = None
         ctx.open_loan(member)
-        ctx.transition_to(CirculationState.BORROWED)
+        self._transition_to(BorrowedState)
 
     def cancel_reservation(self, ctx: "CirculationContext") -> None:
-        ctx.item.reserved_for = None
-        ctx.transition_to(CirculationState.AVAILABLE)
+        self.item.reserved_for = None
+        self._transition_to(AvailableState)
 
 
 class BorrowedState(ItemState):
@@ -165,7 +192,7 @@ class BorrowedState(ItemState):
         loan = ctx.require_active_loan()
         if loan.extensions >= ctx.policy.max_extensions:
             raise PolicyViolationError(
-                f"A {ctx.item.media_type.label} loan may be extended at most "
+                f"A {self.item.media_type.label} loan may be extended at most "
                 f"{ctx.policy.max_extensions} time(s) (so far: "
                 f"{loan.extensions})."
             )
@@ -175,11 +202,11 @@ class BorrowedState(ItemState):
 
     def return_item(self, ctx: "CirculationContext") -> None:
         ctx.close_loan(fee=0)  # no fee within the due date
-        ctx.transition_to(CirculationState.AVAILABLE)
+        self._transition_to(AvailableState)
 
     def report_lost(self, ctx: "CirculationContext") -> None:
         ctx.close_loan(fee=ctx.replacement_fee())
-        ctx.transition_to(CirculationState.LOST)
+        self._transition_to(LostState)
 
     def mark_overdue(self, ctx: "CirculationContext") -> None:
         loan = ctx.require_active_loan()
@@ -187,7 +214,7 @@ class BorrowedState(ItemState):
             raise IllegalTransitionError(
                 f"The due date ({loan.due_on}) has not passed yet."
             )
-        ctx.transition_to(CirculationState.OVERDUE)
+        self._transition_to(OverdueState)
 
 
 class OverdueState(ItemState):
@@ -202,11 +229,11 @@ class OverdueState(ItemState):
 
     def return_item(self, ctx: "CirculationContext") -> None:
         ctx.close_loan(fee=ctx.late_fee())
-        ctx.transition_to(CirculationState.AVAILABLE)
+        self._transition_to(AvailableState)
 
     def report_lost(self, ctx: "CirculationContext") -> None:
         ctx.close_loan(fee=ctx.replacement_fee())
-        ctx.transition_to(CirculationState.LOST)
+        self._transition_to(LostState)
 
 
 class LostState(ItemState):
@@ -219,22 +246,19 @@ class LostState(ItemState):
     code = CirculationState.LOST
 
 
-# State code -> behaviour. State objects hold no instance state, so a single
-# instance of each can be shared.
-_STATES: Dict[CirculationState, ItemState] = {
-    CirculationState.AVAILABLE: AvailableState(),
-    CirculationState.RESERVED: ReservedState(),
-    CirculationState.BORROWED: BorrowedState(),
-    CirculationState.OVERDUE: OverdueState(),
-    CirculationState.LOST: LostState(),
+# State code -> state class. Used only when an item is loaded from the
+# database: the stored code tells which state object the item starts with.
+_STATE_CLASSES: Dict[CirculationState, Type[ItemState]] = {
+    cls.code: cls
+    for cls in (AvailableState, ReservedState, BorrowedState, OverdueState, LostState)
 }
 
 
-def state_for(state_code: CirculationState) -> ItemState:
-    """The behaviour that belongs to this state code."""
-    return _STATES[state_code]
+def create_state(state_code: CirculationState, item: "Item") -> ItemState:
+    """A new state object of the given kind, bound to `item`."""
+    return _STATE_CLASSES[state_code](item)
 
 
-def all_states() -> Dict[CirculationState, ItemState]:
-    """Every state (listed by the `states` command)."""
-    return dict(_STATES)
+def state_classes() -> Dict[CirculationState, Type[ItemState]]:
+    """Every state class (listed by the `states` command)."""
+    return dict(_STATE_CLASSES)

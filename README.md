@@ -18,7 +18,7 @@ python main.py demo          # full scenario of one day at the library
 python main.py --help        # every command
 ```
 
-Tests (66 of them):
+Tests (70 of them):
 
 ```bash
 python -m unittest discover -s tests -t .
@@ -35,7 +35,7 @@ python main.py log           # audit log
 python main.py stats         # aggregated statistics
 ```
 
-A manual scenario. The `--today` option simulates any date — **it is worth
+A manual scenario. The `--today` option simulates any date - **it is worth
 always passing it**, otherwise the current date is used and the late fees are
 not reproducible:
 
@@ -68,10 +68,10 @@ Note that `--db` is a global option, so it must come **before** the command.
 |---|---|---|---|---|---|
 | Book | yes | 21 days | max 2x | 50 / day | 5000 |
 | DVD | yes | 7 days | max 1x | 200 / day, **at most 3000** | 8000 |
-| Magazine | **no** (reading room) | – | – | – | – |
+| Magazine | **no** (reading room) | - | - | - | - |
 
-The membership multiplier is applied on top of the late fee: student ×0.5,
-adult ×1.0, senior ×0.75. All amounts are in `credits`.
+The membership multiplier is applied on top of the late fee: student x0.5,
+adult x1.0, senior x0.75. All amounts are in `credits`.
 
 ### States
 
@@ -125,7 +125,7 @@ is no globally reachable service and the tests work with an in-memory database.
 
 **Transaction handling:** one use case = one transaction. The service commits at
 the end of the action and rolls back on any error, so a rejected action writes
-nothing — no log, no counters.
+nothing - no log, no counters.
 
 One small simplification: **writes** always go through the service (that is
 where the transaction handling lives), while **read-only** listings are
@@ -150,8 +150,9 @@ erDiagram
     COUNTERS { text name PK; int value }
 ```
 
-The `items.state` column stores only the state *code*; the matching behaviour
-comes from the state classes in `domain/states.py`. A partial unique index on
+The `items.state` column stores only the state *code*. When an item is loaded,
+it receives its own state object of the matching class from `domain/states.py`,
+and from then on every action is delegated to that object. A partial unique index on
 the `loans` table guarantees that an item can have at most one open loan at a
 time. Dates are stored as ISO-8601 text.
 
@@ -166,7 +167,7 @@ tests/test_observers.py  - event dispatch, unsubscribing, fault tolerance
 tests/test_service.py    - end to end, against a real SQLite database
 ```
 
-66 tests in total, with no external dependencies:
+70 tests in total, with no external dependencies:
 
 ```bash
 python -m unittest discover -s tests -t .
@@ -182,8 +183,6 @@ ProgPatterns/
 ├── README.md                        this file
 ├── PATTERNS.md                      description of the design patterns
 ├── Library_Lending_System.pptx      the presentation
-├── slides/
-│   └── build_deck.py                generator of the slides (python-pptx)
 ├── library/
 │   ├── container.py                 composition root
 │   ├── domain/                      business rules, knows nothing about the DB
@@ -204,5 +203,5 @@ ProgPatterns/
 │   └── presentation/
 │       ├── cli.py                   command line interface
 │       └── demo.py                  sample scenario
-└── tests/                           66 tests
+└── tests/                           70 tests
 ```

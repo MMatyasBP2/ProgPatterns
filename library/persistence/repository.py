@@ -16,9 +16,6 @@ from ..domain.enums import CirculationState, MediaType, MemberCategory
 from ..domain.errors import NotFoundError
 from ..domain.models import Item, Loan, Member
 
-ISO = "%Y-%m-%d"
-
-
 def _to_date(value: Optional[str]) -> Optional[date]:
     return date.fromisoformat(value) if value else None
 
